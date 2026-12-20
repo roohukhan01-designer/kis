@@ -1,0 +1,72 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install dependencies and prepare web assets
+        run: |
+          npm install
+          mkdir -p www
+          cp index.html www/index.html
+      - name: Generate Android project
+        run: npx cap add android
+      - name: Add native Android classes and dependencies
+        run: |
+          mkdir -p android/app/src/main/java/com/roohu/clouddrive
+          cp ./*.java android/app/src/main/java/com/roohu/clouddrive/
+          python3 - <<'PY'
+          from pathlib import Path
+          gradle = Path("android/app/build.gradle")
+          s = gradle.read_text()
+          s = s.replace("dependencies {", """dependencies {
+              implementation "androidx.appcompat:appcompat:1.7.0"
+              implementation "androidx.media3:media3-exoplayer:1.3.1"
+              implementation "androidx.media3:media3-ui:1.3.1"
+              implementation "androidx.media3:media3-datasource:1.3.1"
+          """, 1)
+          gradle.write_text(s)
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          s = manifest.read_text()
+          s = s.replace("<application", """<uses-permission android:name="android.permission.INTERNET"/>
+          <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+          <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+          <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+          <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+          <uses-permission android:name="android.permission.WAKE_LOCK"/>
+          <application android:usesCleartextTraffic="true" """, 1)
+          s = s.replace("</application>", """<activity android:name=".PlayerActivity" android:exported="false" android:theme="@style/Theme.AppCompat.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"/>
+          <activity android:name=".TeraLoginActivity" android:exported="false" android:theme="@style/Theme.AppCompat.NoActionBar" android:configChanges="orientation|screenSize|keyboardHidden"/>
+          <service android:name=".DownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>
+          </application>""", 1)
+          manifest.write_text(s)
+          PY
+      - name: Build debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RoohuCloudPlayer-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
